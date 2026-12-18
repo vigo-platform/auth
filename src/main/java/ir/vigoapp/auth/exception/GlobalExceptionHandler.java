@@ -32,7 +32,7 @@ public class GlobalExceptionHandler {
         log.atWarn().addKeyValue("event", "auth_request_rejected").addKeyValue("result", "REJECTED")
                 .addKeyValue("reason", exception.getCode()).addKeyValue("status", exception.getStatus().value())
                 .addKeyValue("retry_after_seconds", exception.getRetryAfterSeconds())
-                .addKeyValue("http_method", request.getMethod()).addKeyValue("path", request.getRequestURI())
+                .addKeyValue("http_method", request.getMethod()).addKeyValue("path", ClientInfo.auditPath(request))
                 .addKeyValue("ip_address", client.ipAddress()).addKeyValue("user_agent", client.userAgent())
                 .addKeyValue("device_id", client.deviceId()).log("Authentication request rejected.");
         var builder = ResponseEntity.status(exception.getStatus()).cacheControl(CacheControl.noStore());
@@ -125,7 +125,7 @@ public class GlobalExceptionHandler {
                 .addKeyValue("status", status.value()).addKeyValue("error_code", code)
                 .addKeyValue("reason", exception instanceof UserClientException remote ? remote.getCode() : exception.getClass().getSimpleName())
                 .addKeyValue("operation", exception instanceof UserClientException remote ? remote.getOperation() : null)
-                .addKeyValue("http_method", request.getMethod()).addKeyValue("path", request.getRequestURI())
+                .addKeyValue("http_method", request.getMethod()).addKeyValue("path", ClientInfo.auditPath(request))
                 .addKeyValue("ip_address", client.ipAddress()).addKeyValue("user_agent", client.userAgent())
                 .addKeyValue("device_id", client.deviceId()).log("Request could not be completed.");
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(ApiResponse.failure(code, message, messageFa, data));

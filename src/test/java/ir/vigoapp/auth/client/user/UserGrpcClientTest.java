@@ -1,6 +1,12 @@
 package ir.vigoapp.auth.client.user;
 
 import io.grpc.*;
+import io.grpc.inprocess.InProcessChannelBuilder;
+import io.grpc.inprocess.InProcessServerBuilder;
+import io.micrometer.core.instrument.binder.grpc.ObservationGrpcClientInterceptor;
+import ir.vigoapp.auth.client.user.model.InvitationCompletion;
+import java.io.IOException;
+import java.net.SocketException;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.StreamObserver;
 import io.micrometer.observation.ObservationRegistry;
@@ -42,21 +48,30 @@ class UserGrpcClientTest {
 
     @BeforeEach
     void start() throws Exception {
-        server = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
-                .addService(user)
-                .intercept(new ServerInterceptor() {
-                    @Override
-                    public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(
-                            ServerCall<ReqT, RespT> call, Metadata headers, ServerCallHandler<ReqT, RespT> next) {
-                        receivedTraceparent.set(headers.get(Metadata.Key.of("traceparent", Metadata.ASCII_STRING_MARSHALLER)));
-                        return next.startCall(call, headers);
-                    }
-                }).build().start();
+        var service = ServerInterceptors.intercept(user, new ServerInterceptor() {
+            @Override
+            public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(
+                    ServerCall<ReqT, RespT> call, Metadata headers, ServerCallHandler<ReqT, RespT> next) {
+                receivedTraceparent.set(headers.get(Metadata.Key.of("traceparent", Metadata.ASCII_STRING_MARSHALLER)));
+                return next.startCall(call, headers);
+            }
+        });
         properties = new ApplicationProperties();
-        properties.getUserGrpc().setHost("127.0.0.1");
-        properties.getUserGrpc().setPort(server.getPort());
         var config = new UserGrpcConfig(properties);
-        channel = config.userGrpcChannel(observations);
+        try {
+            server = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
+                    .addService(service).build().start();
+            properties.getUserGrpc().setHost("127.0.0.1");
+            properties.getUserGrpc().setPort(server.getPort());
+            channel = config.userGrpcChannel(observations);
+        } catch (IOException e) {
+            // Sandboxed runners may disallow even a loopback listener. Keep exercising the generated stubs.
+            if (!(e.getCause() instanceof SocketException socket) || !"Operation not permitted".equals(socket.getMessage())) throw e;
+            String name = InProcessServerBuilder.generateName();
+            server = InProcessServerBuilder.forName(name).addService(service).build().start();
+            channel = InProcessChannelBuilder.forName(name).disableRetry()
+                    .intercept(new ObservationGrpcClientInterceptor(observations)).build();
+        }
         client = new UserGrpcClient(config.userServiceStub(channel), properties);
     }
 
@@ -257,6 +272,43 @@ class UserGrpcClientTest {
         assertThatThrownBy(() -> client.getUserById(7)).isInstanceOf(UserClientException.class);
     }
 
+    @Test
+    void invitationRpcTransfersCanonicalBindingAndExactlyOneProof() {
+        var invite = client.validateAthleteInvitation("user@example.com", "A2CD5");
+        assertThat(invite.expiresAtMillis()).isEqualTo(2_000_000_000_123L);
+        assertThat(user.requests.getFirst()).isEqualTo(ValidateAthleteInvitationRequest.newBuilder()
+                .setEmail("user@example.com").setCode("A2CD5").build());
+        var create = new InvitationCompletion("once", "encoded", null, null);
+        assertThat(client.completeAthleteInvitation(invite, create).accountCreated()).isTrue();
+        var first = (CompleteAthleteInvitationRequest) user.requests.get(1);
+        assertThat(first).isEqualTo(CompleteAthleteInvitationRequest.newBuilder().setInvitationId(17)
+                .setGeneration(2).setEmail("user@example.com").setCompletionId("once").setNewPasswordHash("encoded").build());
+        user.completed = user.completed.toBuilder().setAccountCreated(false).build();
+        var link = new InvitationCompletion("link", null, 7L, 3L);
+        assertThat(client.completeAthleteInvitation(invite, link)).isEqualTo(new InvitationCompletion.Result(7, 42, false));
+        var second = (CompleteAthleteInvitationRequest) user.requests.get(2);
+        assertThat(second.hasNewPasswordHash()).isFalse();
+        assertThat(second.getExistingAccount().getUserId()).isEqualTo(7);
+        assertThat(second.getExistingAccount().getCredentialVersion()).isEqualTo(3);
+        assertThatThrownBy(() -> new InvitationCompletion("both", "hash", 7L, 3L)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectsUnboundOrInconsistentInvitationResponses() {
+        var invite = client.validateAthleteInvitation("user@example.com", "A2CD5");
+        assertThatThrownBy(() -> client.validateAthleteInvitation("other@example.com", "A2CD5"))
+                .isInstanceOf(UserClientException.class);
+        user.invite = user.invite.toBuilder().clearGeneration().build();
+        assertThatThrownBy(() -> client.validateAthleteInvitation("user@example.com", "A2CD5"))
+                .isInstanceOf(UserClientException.class);
+        var link = new InvitationCompletion("link", null, 7L, 3L);
+        assertThatThrownBy(() -> client.completeAthleteInvitation(invite, link)).isInstanceOf(UserClientException.class);
+        user.completed = user.completed.toBuilder().setAccountCreated(false).setUserId(8).build();
+        assertThatThrownBy(() -> client.completeAthleteInvitation(invite, link)).isInstanceOf(UserClientException.class);
+        user.completed = user.completed.toBuilder().setUserId(7).setAthleteId(43).build();
+        assertThatThrownBy(() -> client.completeAthleteInvitation(invite, link)).isInstanceOf(UserClientException.class);
+    }
+
     private static class FakeUser extends UserServiceGrpc.UserServiceImplBase {
         final List<Object> requests = new CopyOnWriteArrayList<>();
         final List<Long> deadlines = new CopyOnWriteArrayList<>();
@@ -268,6 +320,22 @@ class UserGrpcClientTest {
                 .setStatus(UserStatus.USER_STATUS_ACTIVE).setCredentialsExpired(true).build();
         volatile UserLoginInfoResponse login = UserLoginInfoResponse.newBuilder().setUser(account)
                 .setPasswordHash("encoded-hash").build();
+
+        volatile ValidateAthleteInvitationResponse invite = ValidateAthleteInvitationResponse.newBuilder()
+                .setInvitationId(17).setGeneration(2).setAthleteId(42).setEmail("user@example.com")
+                .setExpiresAt(com.google.protobuf.Timestamp.newBuilder().setSeconds(2_000_000_000L).setNanos(123456789)).build();
+        volatile CompleteAthleteInvitationResponse completed = CompleteAthleteInvitationResponse.newBuilder()
+                .setUserId(7).setAthleteId(42).setAccountCreated(true).build();
+
+        @Override public void validateAthleteInvitation(ValidateAthleteInvitationRequest request,
+                                                       StreamObserver<ValidateAthleteInvitationResponse> observer) {
+            respond(request, invite, observer);
+        }
+
+        @Override public void completeAthleteInvitation(CompleteAthleteInvitationRequest request,
+                                                       StreamObserver<CompleteAthleteInvitationResponse> observer) {
+            respond(request, completed, observer);
+        }
 
         private <T> void respond(Object request, T response, StreamObserver<T> observer) {
             requests.add(request);

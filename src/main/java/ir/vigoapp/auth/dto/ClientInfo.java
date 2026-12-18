@@ -20,6 +20,11 @@ public record ClientInfo(String ipAddress, String userAgent, String deviceId) {
                 .build();
     }
 
+    public static String auditPath(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        return path == null ? null : path.replaceFirst("(/athlete-invitations/acceptance-sessions/)[^/]+", "$1{sessionId}");
+    }
+
     private static String limit(String value, int max) {
         return value == null ? null : value.substring(0, Math.min(value.length(), max))
                 .replaceAll("[\\p{Cntrl}\\u2028\\u2029]", "_");

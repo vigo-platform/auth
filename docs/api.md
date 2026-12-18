@@ -6,7 +6,7 @@ Auth handles sign-in, registration, password management, and sessions. It reads 
 
 Paths in the tables are relative to `/api/v1/auth` unless shown in full. Send request bodies as JSON. Rows marked **Bearer** require the `Authorization: Bearer <accessToken>` header.
 
-API responses contain `success`, `message`, `messageFa`, `data`, and `timestamp`. Errors set `success` to `false` and include a `code`. Successful requests return `200`, except registration completion, which returns `201`.
+API responses contain `success`, `message`, `messageFa`, `data`, and `timestamp`. Errors set `success` to `false` and include a `code`. Successful requests return `200`, except when registration creates an account, which returns `201`.
 
 | `data.step` | Response payload | Frontend action |
 |---|---|---|
@@ -54,6 +54,23 @@ Each flow has its own tokens. A `passwordChangeToken` issued during sign-in is v
 | `GET /settings` | None | `data` contains `loginEnabled`, `registerEnabled`, `defaultOtpChannel`, `emailNotificationEnabled`, `smsNotificationEnabled`, and `inAppNotificationEnabled`. |
 
 These endpoints omit `data.step`. Clear both tokens from the client after logout. Session revocation blocks refresh, and issued access tokens can remain valid until they expire. Channel values are `EMAIL`, `SMS`, and `IN_APP`. Registration and password reset use email or SMS.
+
+## Athlete invitations
+
+Use public POST requests under `/api/v1/auth/athlete-invitations/acceptance-sessions`. Registration and email delivery must be enabled. The User service must implement `users-grpc-contract:3.2.0`.
+
+| Path relative to the base | JSON fields | Success response in `data` |
+|---|---|---|
+| Base path | `email`, `invitationCode` (five letters or digits) | `sessionId`, `maskedEmail`, `otpExpiresAt` (UTC) |
+| `/{sessionId}/resend-otp` | None | Same session and a new OTP expiry. The previous OTP is invalid. |
+| `/{sessionId}/verify-otp` | `otp` (six digits) | `registrationToken`, `expiresIn` (900 seconds), `nextStep` |
+| `/{sessionId}/complete-registration` | Only `registrationToken` and `password` | `athleteId`, `userId`, `status` = `CONNECTED`, `invitationStatus` = `ACCEPTED` |
+
+For `SET_PASSWORD`, request a new password. User takes both names from the roster and Auth returns HTTP 201. For `ENTER_PASSWORD`, request the current password and expect HTTP 200. If a second factor is required, the configured channel must be the account's verified email. Only completion accepts the invitation. Direct the athlete to sign in separately.
+
+Keep the session ID and registration token together. Ordinary registration uses separate proofs. After a timeout, HTTP 503 or `REGISTRATION_IN_PROGRESS`, retry completion with the same session, token and password. For `INVALID_INVITATION`, check the latest coach invitation. Respect `Retry-After` on HTTP 429.
+
+The **Athlete Invitations** Bruno folder uses `baseUrl`, `invitationEmail`, `invitationCode`, `invitationOtp` and `invitationPassword`. Set these locally. Start and Verify capture the session ID and registration token automatically. Skip Resend unless another code is needed.
 
 ## Endpoints outside the API prefix
 

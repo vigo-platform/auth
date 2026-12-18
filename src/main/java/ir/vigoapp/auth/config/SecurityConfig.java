@@ -27,6 +27,7 @@ import org.springframework.util.StringUtils;
 import java.security.MessageDigest;
 import java.util.List;
 
+import static ir.vigoapp.auth.controller.AthleteInvitationController.PATH;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
@@ -106,6 +107,8 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST,
+                                PATH, PATH + "/*/verify-otp", PATH + "/*/resend-otp",
+                                PATH + "/*/complete-registration",
                                 "/api/v1/auth/password/expired/complete",
                                 "/api/v1/auth/password/reset/initiate",
                                 "/api/v1/auth/password/reset/verify",

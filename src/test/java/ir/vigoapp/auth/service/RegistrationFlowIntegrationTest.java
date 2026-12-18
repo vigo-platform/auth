@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ir.vigoapp.auth.client.user.UserGrpcClient;
 import ir.vigoapp.auth.client.user.exception.UserClientException;
+import ir.vigoapp.auth.client.user.model.AthleteInvitation;
+import ir.vigoapp.auth.client.user.model.InvitationCompletion;
 import ir.vigoapp.auth.client.user.model.CreateUserCommand;
 import ir.vigoapp.auth.client.user.model.UserAccount;
 import ir.vigoapp.auth.config.AuthProperties;
@@ -656,6 +658,44 @@ class RegistrationFlowIntegrationTest {
         verify(users).createUser(command.capture());
         assertThat(command.getValue().email()).isEqualTo("new@example.com");
         assertThat(command.getValue().phone()).isNull();
+    }
+
+    @Test
+    void invitationAndOrdinaryRegistrationCannotExchangeRedisProofs() throws Exception {
+        String email = "invite@example.com";
+        String base = "/athlete-invitations/acceptance-sessions";
+        var invite = new AthleteInvitation(13, 42, 3, email, now.get().plusSeconds(1800).toEpochMilli());
+        when(users.validateAthleteInvitation(email, "ABC12")).thenReturn(invite);
+        when(users.completeAthleteInvitation(eq(invite), any())).thenReturn(new InvitationCompletion.Result(7, 42, true));
+        var ordinary = start(email);
+        String ordinaryProof = verifyChallenge(ordinary);
+        clearCooldown(email);
+        captureAuditLogs();
+        var result = call(base, Map.of("email", email, "invitationCode", "ABC12"));
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        String id = tree(result).at("/data/sessionId").asText();
+        String path = base + "/" + id;
+        assertError(call(path + "/resend-otp", Map.of()), 429, "OTP_COOLDOWN");
+        clearCooldown(email);
+        assertThat(call(path + "/resend-otp", Map.of()).getResponse().getStatus()).isEqualTo(200);
+        var codes = ArgumentCaptor.forClass(String.class);
+        verify(notifications, times(3)).sendRegistrationOtp(eq(OtpChannel.EMAIL), eq(email), codes.capture(), any(), any());
+        String latest = codes.getValue();
+        assertError(call("/register/verify", Map.of("mfaToken", id, "otp", latest)), 401, "INVALID_OTP");
+        assertError(call(path + "/verify-otp", Map.of("otp", codes.getAllValues().get(1))), 401, "INVALID_OTP");
+        var verified = call(path + "/verify-otp", Map.of("otp", latest));
+        assertThat(verified.getResponse().getStatus()).isEqualTo(200);
+        String proof = tree(verified).at("/data/registrationToken").asText();
+        assertError(complete(proof), 401, "INVALID_REGISTRATION_TOKEN");
+        assertError(call(path + "/complete-registration", Map.of("registrationToken", ordinaryProof,
+                "password", "new-password")), 401, "INVALID_REGISTRATION_TOKEN");
+        assertThat(registrations.findGrant(ordinaryProof)).isPresent();
+        var done = call(path + "/complete-registration", Map.of("registrationToken", proof, "password", "new-password"));
+        assertThat(done.getResponse().getStatus()).isEqualTo(201);
+        assertThat(tree(done).at("/data/tokens").isMissingNode()).isTrue();
+        assertThat(sessions.count()).isZero();
+        assertThat(refreshTokens.count()).isZero();
+        assertNoCredentialLogs(id, proof, latest, email, "new-password", "ABC12");
     }
 
     private Challenge start(String identifier) throws Exception {

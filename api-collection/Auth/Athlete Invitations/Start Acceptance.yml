@@ -1,0 +1,29 @@
+info:
+  name: Start Acceptance
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/auth/athlete-invitations/acceptance-sessions"
+  body:
+    type: json
+    data: |-
+      {
+        "email": "{{invitationEmail}}",
+        "invitationCode": "{{invitationCode}}"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const body = res.getBody();
+        if (body?.success && body.data?.sessionId) {
+          bru.setVar("invitationSessionId", body.data.sessionId);
+        }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: false

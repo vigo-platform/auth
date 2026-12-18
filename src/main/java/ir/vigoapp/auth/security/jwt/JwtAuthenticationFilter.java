@@ -52,7 +52,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } catch (JwtException e) {
                 SecurityContextHolder.clearContext();
                 log.atDebug().addKeyValue("event", "jwt_rejected").addKeyValue("reason", "invalid_token")
-                        .addKeyValue("ip_address", client.ipAddress()).addKeyValue("path", request.getRequestURI())
+                        .addKeyValue("ip_address", client.ipAddress()).addKeyValue("path", ClientInfo.auditPath(request))
                         .log("Invalid access token rejected.");
             }
         }

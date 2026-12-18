@@ -11,15 +11,15 @@ http:
     data: |-
       {
         "registrationToken": "{{registrationToken}}",
-        "password": "example-password",
-        "firstName": "Test",
-        "lastName": "User"
+        "password": "taha1111",
+        "firstName": "Taha",
+        "lastName": "Amini"
       }
 
 runtime:
   variables:
     - name: registrationToken
-      value: zNJfsoiSwPbJYSAoE_IjPmOLC6aM12b4bl3IPGSh7VU
+      value: SYNrME-FyKIef01lwAFVE0rqNUgeo8lHpaqRiDonTq4
 
 settings:
   encodeUrl: true

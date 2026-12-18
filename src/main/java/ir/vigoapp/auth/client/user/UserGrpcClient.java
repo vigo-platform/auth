@@ -2,6 +2,8 @@ package ir.vigoapp.auth.client.user;
 
 import io.grpc.StatusRuntimeException;
 import ir.vigoapp.auth.client.user.exception.UserClientException;
+import ir.vigoapp.auth.client.user.model.AthleteInvitation;
+import ir.vigoapp.auth.client.user.model.InvitationCompletion;
 import ir.vigoapp.auth.client.user.model.ChangePasswordCommand;
 import ir.vigoapp.auth.client.user.model.CreateUserCommand;
 import ir.vigoapp.auth.client.user.model.UserAccount;
@@ -81,6 +83,40 @@ public class UserGrpcClient {
         validatePhone(phone);
         return call("CheckPhoneExists", s -> s.checkPhoneExists(
                 CheckPhoneExistsRequest.newBuilder().setPhone(phone).build())).getExists();
+    }
+
+    public AthleteInvitation validateAthleteInvitation(String email, String code) {
+        Assert.hasText(email, "email is required");
+        Assert.hasText(code, "invitation code is required");
+        String operation = "ValidateAthleteInvitation";
+        var request = ValidateAthleteInvitationRequest.newBuilder().setEmail(email).setCode(code).build();
+        var response = call(operation, s -> s.validateAthleteInvitation(request));
+        var expiry = response.getExpiresAt();
+        requireResponse(response.getInvitationId() > 0 && response.getAthleteId() > 0 && response.getGeneration() > 0
+                && email.equals(response.getEmail()) && response.hasExpiresAt()
+                && expiry.getSeconds() > 0 && expiry.getSeconds() <= 253402300799L
+                && expiry.getNanos() >= 0 && expiry.getNanos() < 1_000_000_000, operation);
+        return new AthleteInvitation(response.getInvitationId(), response.getAthleteId(), response.getGeneration(),
+                response.getEmail(), expiry.getSeconds() * 1000 + expiry.getNanos() / 1_000_000);
+    }
+
+    public InvitationCompletion.Result completeAthleteInvitation(AthleteInvitation invitation, InvitationCompletion proof) {
+        String operation = "CompleteAthleteInvitation";
+        var builder = CompleteAthleteInvitationRequest.newBuilder()
+                .setInvitationId(invitation.invitationId()).setGeneration(invitation.generation())
+                .setEmail(invitation.email()).setCompletionId(proof.completionId());
+        if (proof.newPasswordHash() != null) {
+            builder.setNewPasswordHash(proof.newPasswordHash());
+        } else {
+            builder.setExistingAccount(CompleteAthleteInvitationRequest.ExistingAccountProof.newBuilder()
+                    .setUserId(proof.userId()).setCredentialVersion(proof.credentialVersion()));
+        }
+        var request = builder.build();
+        var response = call(operation, s -> s.completeAthleteInvitation(request));
+        requireResponse(response.getUserId() > 0 && response.getAthleteId() == invitation.athleteId()
+                && response.getAccountCreated() == (proof.newPasswordHash() != null)
+                && (proof.userId() == null || response.getUserId() == proof.userId()), operation);
+        return new InvitationCompletion.Result(response.getUserId(), response.getAthleteId(), response.getAccountCreated());
     }
 
     public UserAccount createUser(CreateUserCommand command) {

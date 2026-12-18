@@ -38,7 +38,7 @@ public class CustomAuthEntryPointHandler implements AuthenticationEntryPoint {
         var client = ClientInfo.from(request);
         log.atWarn().addKeyValue("event", "authentication_required").addKeyValue("result", "REJECTED")
                 .addKeyValue("status", 401).addKeyValue("http_method", request.getMethod())
-                .addKeyValue("path", request.getRequestURI()).addKeyValue("ip_address", client.ipAddress())
+                .addKeyValue("path", ClientInfo.auditPath(request)).addKeyValue("ip_address", client.ipAddress())
                 .addKeyValue("user_agent", client.userAgent()).addKeyValue("device_id", client.deviceId())
                 .log("Request requires authentication.");
 

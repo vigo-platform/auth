@@ -17,9 +17,9 @@ http:
 runtime:
   variables:
     - name: registrationMfaToken
-      value: e7Lqqnsp0dxNv66fueuylR9yufkgBbiN89iKh94JiyY
+      value: WE2yNw_I3EPtUGcjdmcu6LcZY-4uc8R3OuhvHhGZc0A
     - name: registrationOtp
-      value: "368943"
+      value: "131654"
 
 settings:
   encodeUrl: true

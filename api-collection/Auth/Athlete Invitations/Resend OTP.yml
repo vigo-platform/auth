@@ -1,0 +1,13 @@
+info:
+  name: Resend OTP
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/v1/auth/athlete-invitations/acceptance-sessions/{{invitationSessionId}}/resend-otp"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: false

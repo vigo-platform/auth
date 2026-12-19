@@ -14,7 +14,14 @@ http:
         "password": "{{invitationPassword}}"
       }
 
+runtime:
+  variables:
+    - name: invitationPassword
+      value: Taha1111
+
 settings:
   encodeUrl: true
   timeout: 0
   followRedirects: false
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

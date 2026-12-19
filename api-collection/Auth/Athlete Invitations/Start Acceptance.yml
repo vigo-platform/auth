@@ -10,11 +10,13 @@ http:
     type: json
     data: |-
       {
-        "email": "{{invitationEmail}}",
         "invitationCode": "{{invitationCode}}"
       }
 
 runtime:
+  variables:
+    - name: invitationCode
+      value: CZM4D
   scripts:
     - type: after-response
       code: |-
@@ -27,3 +29,5 @@ settings:
   encodeUrl: true
   timeout: 0
   followRedirects: false
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

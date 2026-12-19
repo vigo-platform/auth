@@ -50,7 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AthleteInvitationServiceTest {
     private static final String EMAIL = "athlete@example.test";
     private static final String PASSWORD = "password-1";
-    private static final StartRequest START = new StartRequest("ATHLETE@example.test", "abc12");
+    private static final StartRequest START = new StartRequest("abc12");
     private static final ClientInfo CLIENT = new ClientInfo("127.0.0.1", "test", null);
     private static final InvitationCompletion.Result CREATED = new InvitationCompletion.Result(7, 42, true);
     private static final InvitationCompletion.Result LINKED = new InvitationCompletion.Result(7, 42, false);
@@ -82,6 +82,7 @@ class AthleteInvitationServiceTest {
         when(protection.identifierKey(EMAIL)).thenReturn("identifier:" + EMAIL);
         when(protection.accountKey(7)).thenReturn("account:7");
         when(settings.getCurrent()).thenReturn(enabled);
+        when(users.validateAthleteInvitation("ABC12")).thenReturn(invite);
         when(users.validateAthleteInvitation(EMAIL, "ABC12")).thenReturn(invite);
         when(users.completeAthleteInvitation(eq(invite), any())).thenReturn(CREATED);
         when(kafka.send(eq("notification.commands"), anyString(), any(byte[].class))).thenAnswer(i -> {
@@ -100,12 +101,14 @@ class AthleteInvitationServiceTest {
         when(users.checkEmailExists(EMAIL)).thenReturn(exists);
         when(users.completeAthleteInvitation(eq(invite), any())).thenReturn(exists ? LINKED : CREATED);
         if (exists) login(false);
-        var challenge = postJson(PATH, Map.of("email", EMAIL, "invitationCode", "abc12"), 200);
+        var challenge = postJson(PATH, Map.of("invitationCode", "abc12"), 200);
         assertThat(challenge.get("maskedEmail").asText()).isEqualTo("a***@example.test");
         assertThat(challenge.get("otpExpiresAt").asText()).isEqualTo(start.plusSeconds(300).toString());
         String id = challenge.get("sessionId").asText();
         String path = PATH + "/" + id;
         assertThat(delivery.get().at("/recipient/destination").asText()).isEqualTo(EMAIL);
+        verify(users).validateAthleteInvitation("ABC12");
+        verify(protection).reserveIdentifierCooldown("identifier:" + EMAIL);
         assertThat(delivery.get().get("template_id").asText()).isEqualTo("auth.registration_otp.email.v1");
         assertThat(delivery.get().toString()).doesNotContain(id, "ABC12");
         String old = otp();
@@ -149,12 +152,25 @@ class AthleteInvitationServiceTest {
     void invalidInputAndSessionIdsDoNotReachUser() throws Exception {
         mvc = MockMvcBuilders.standaloneSetup(new AthleteInvitationController(service))
                 .setControllerAdvice(new GlobalExceptionHandler(), new AuthRequestAdvice()).build();
-        postJson(PATH, Map.of("email", EMAIL, "invitationCode", "abc!2"), 400);
-        postJson(PATH, Map.of("email", EMAIL, "invitationCode", "123456"), 400);
-        postJson(PATH, Map.of("email", "09111111111", "invitationCode", "ABCDE"), 400);
+        postJson(PATH, Map.of("invitationCode", "abc!2"), 400);
+        postJson(PATH, Map.of("invitationCode", "123456"), 400);
+        postJson(PATH, Map.of(), 400);
+        postJson(PATH, Map.of("email", EMAIL), 400);
         postJson(PATH + "/bad/verify-otp", Map.of("otp", "123456"), 400);
         postJson(PATH + "/" + "A".repeat(43) + "/verify-otp", Map.of("otp", "12345"), 400);
         verifyNoInteractions(users, kafka);
+    }
+
+    @Test
+    void legacyEmailCannotOverrideInvitationRecipient() throws Exception {
+        mvc = MockMvcBuilders.standaloneSetup(new AthleteInvitationController(service))
+                .setControllerAdvice(new GlobalExceptionHandler(), new AuthRequestAdvice()).build();
+        var challenge = postJson(PATH, Map.of("email", "attacker@example.test", "code", "abc12"), 200);
+        assertThat(challenge.get("maskedEmail").asText()).isEqualTo("a***@example.test");
+        assertThat(delivery.get().at("/recipient/destination").asText()).isEqualTo(EMAIL);
+        verify(users).validateAthleteInvitation("ABC12");
+        verifyNoMoreInteractions(users);
+        verify(protection).reserveIdentifierCooldown("identifier:" + EMAIL);
     }
 
     @Test
@@ -196,7 +212,7 @@ class AthleteInvitationServiceTest {
         when(users.validateAthleteInvitation(EMAIL, "ABC12")).thenReturn(new AthleteInvitation(11, 42, 4, EMAIL, invite.expiresAtMillis()));
         rejects("INVALID_INVITATION", () -> service.resend(id, CLIENT));
         rejects("INVALID_INVITATION", () -> service.verify(id, otp(), CLIENT));
-        when(users.validateAthleteInvitation(EMAIL, "ABC12")).thenThrow(remote(UserClientException.Code.NOT_FOUND));
+        when(users.validateAthleteInvitation("ABC12")).thenThrow(remote(UserClientException.Code.NOT_FOUND));
         rejects("INVALID_INVITATION", this::begin);
         verify(kafka, times(1)).send(anyString(), anyString(), any(byte[].class));
         verify(users, never()).checkEmailExists(anyString());
@@ -205,6 +221,7 @@ class AthleteInvitationServiceTest {
     @Test
     void otpAndUnclaimedCompletionCannotOutliveTheInvitation() {
         var nearExpiry = new AthleteInvitation(11, 42, 3, EMAIL, start.plusSeconds(5).toEpochMilli());
+        when(users.validateAthleteInvitation("ABC12")).thenReturn(nearExpiry);
         when(users.validateAthleteInvitation(EMAIL, "ABC12")).thenReturn(nearExpiry);
         var challenge = service.start(START, CLIENT);
         assertThat(challenge.otpExpiresAt()).isEqualTo(start.plusSeconds(5));
@@ -262,11 +279,15 @@ class AthleteInvitationServiceTest {
         rejects("REGISTRATION_DISABLED", this::begin);
         when(settings.getCurrent()).thenReturn(enabled.toBuilder().emailNotificationEnabled(false).build());
         rejects("OTP_CHANNEL_DISABLED", this::begin);
+        verifyNoInteractions(kafka, users);
         when(settings.getCurrent()).thenReturn(enabled);
         doThrow(new AuthException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "OTP_COOLDOWN", "", "", 60))
                 .when(protection).reserveIdentifierCooldown("identifier:" + EMAIL);
         rejects("OTP_COOLDOWN", this::begin);
-        verifyNoInteractions(kafka, users);
+        verify(users).validateAthleteInvitation("ABC12");
+        verifyNoMoreInteractions(users);
+        verifyNoInteractions(kafka);
+        assertThat(redis.entries).isEmpty();
     }
 
     @Test

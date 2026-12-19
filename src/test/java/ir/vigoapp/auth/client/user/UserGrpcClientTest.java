@@ -274,10 +274,11 @@ class UserGrpcClientTest {
 
     @Test
     void invitationRpcTransfersCanonicalBindingAndExactlyOneProof() {
-        var invite = client.validateAthleteInvitation("user@example.com", "A2CD5");
+        var invite = client.validateAthleteInvitation("A2CD5");
+        assertThat(invite.email()).isEqualTo("user@example.com");
         assertThat(invite.expiresAtMillis()).isEqualTo(2_000_000_000_123L);
         assertThat(user.requests.getFirst()).isEqualTo(ValidateAthleteInvitationRequest.newBuilder()
-                .setEmail("user@example.com").setCode("A2CD5").build());
+                .setCode("A2CD5").build());
         var create = new InvitationCompletion("once", "encoded", null, null);
         assertThat(client.completeAthleteInvitation(invite, create).accountCreated()).isTrue();
         var first = (CompleteAthleteInvitationRequest) user.requests.get(1);
@@ -291,6 +292,16 @@ class UserGrpcClientTest {
         assertThat(second.getExistingAccount().getUserId()).isEqualTo(7);
         assertThat(second.getExistingAccount().getCredentialVersion()).isEqualTo(3);
         assertThatThrownBy(() -> new InvitationCompletion("both", "hash", 7L, 3L)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void codeOnlyLookupRejectsMissingOrInvalidRecipient() {
+        for (String email : List.of("", "invalid", "user@example", "+989123456789", " USER@example.com ")) {
+            user.invite = user.invite.toBuilder().setEmail(email).build();
+            assertThatThrownBy(() -> client.validateAthleteInvitation("A2CD5"))
+                    .isInstanceOfSatisfying(UserClientException.class,
+                            e -> assertThat(e.getCode()).isEqualTo(UserClientException.Code.INVALID_RESPONSE));
+        }
     }
 
     @Test

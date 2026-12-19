@@ -46,10 +46,10 @@ public class AthleteInvitationService {
 
     public ChallengeResponse start(StartRequest request, ClientInfo client) {
         checkRequest(client);
-        String email = LoginIdentifier.normalize(request.email());
         String code = request.invitationCode().toUpperCase(Locale.ROOT);
-        reserveDelivery(email);
-        var invitation = validate(email, code);
+        var invitation = validate(null, code);
+        // Only User can resolve the recipient; never accept an email supplied by the caller.
+        reserveDelivery(invitation.email());
         return issue(tokens.randomToken(), invitation, code, null);
     }
 
@@ -237,7 +237,9 @@ public class AthleteInvitationService {
 
     private AthleteInvitation validate(String email, String code) {
         try {
-            var invitation = users.validateAthleteInvitation(email, code);
+            var invitation = email == null
+                    ? users.validateAthleteInvitation(code)
+                    : users.validateAthleteInvitation(email, code);
             if (invitation.expiresAtMillis() <= now()) throw invalidInvitation();
             return invitation;
         } catch (UserClientException e) {

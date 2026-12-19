@@ -665,13 +665,14 @@ class RegistrationFlowIntegrationTest {
         String email = "invite@example.com";
         String base = "/athlete-invitations/acceptance-sessions";
         var invite = new AthleteInvitation(13, 42, 3, email, now.get().plusSeconds(1800).toEpochMilli());
+        when(users.validateAthleteInvitation("ABC12")).thenReturn(invite);
         when(users.validateAthleteInvitation(email, "ABC12")).thenReturn(invite);
         when(users.completeAthleteInvitation(eq(invite), any())).thenReturn(new InvitationCompletion.Result(7, 42, true));
         var ordinary = start(email);
         String ordinaryProof = verifyChallenge(ordinary);
         clearCooldown(email);
         captureAuditLogs();
-        var result = call(base, Map.of("email", email, "invitationCode", "ABC12"));
+        var result = call(base, Map.of("invitationCode", "ABC12"));
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         String id = tree(result).at("/data/sessionId").asText();
         String path = base + "/" + id;

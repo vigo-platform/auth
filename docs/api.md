@@ -57,20 +57,22 @@ These endpoints omit `data.step`. Clear both tokens from the client after logout
 
 ## Athlete invitations
 
-Use public POST requests under `/api/v1/auth/athlete-invitations/acceptance-sessions`. Registration and email delivery must be enabled. The User service must implement `users-grpc-contract:3.2.0`.
+Use public POST requests under `/api/v1/auth/athlete-invitations/acceptance-sessions`. Registration and email delivery must be enabled. The User service must implement the invitation RPCs and support code-only `ValidateAthleteInvitation` requests (the existing `users-grpc-contract:3.2.0` message carries an unset email for the initial lookup). Deploy the updated User service before this Auth version.
 
 | Path relative to the base | JSON fields | Success response in `data` |
 |---|---|---|
-| Base path | `email`, `invitationCode` (five letters or digits) | `sessionId`, `maskedEmail`, `otpExpiresAt` (UTC) |
+| Base path | `invitationCode` (five letters or digits) | `sessionId`, `maskedEmail`, `otpExpiresAt` (UTC) |
 | `/{sessionId}/resend-otp` | None | Same session and a new OTP expiry. The previous OTP is invalid. |
 | `/{sessionId}/verify-otp` | `otp` (six digits) | `registrationToken`, `expiresIn` (900 seconds), `nextStep` |
 | `/{sessionId}/complete-registration` | Only `registrationToken` and `password` | `athleteId`, `userId`, `status` = `CONNECTED`, `invitationStatus` = `ACCEPTED` |
+
+Send only the invitation code to start. Auth obtains the canonical email from User and sends OTP to that address; an email supplied by an older client is ignored. Resend and verification remain bound to the invitation and recipient returned by User.
 
 For `SET_PASSWORD`, request a new password. User takes both names from the roster and Auth returns HTTP 201. For `ENTER_PASSWORD`, request the current password and expect HTTP 200. If a second factor is required, the configured channel must be the account's verified email. Only completion accepts the invitation. Direct the athlete to sign in separately.
 
 Keep the session ID and registration token together. Ordinary registration uses separate proofs. After a timeout, HTTP 503 or `REGISTRATION_IN_PROGRESS`, retry completion with the same session, token and password. For `INVALID_INVITATION`, check the latest coach invitation. Respect `Retry-After` on HTTP 429.
 
-The **Athlete Invitations** Bruno folder uses `baseUrl`, `invitationEmail`, `invitationCode`, `invitationOtp` and `invitationPassword`. Set these locally. Start and Verify capture the session ID and registration token automatically. Skip Resend unless another code is needed.
+The **Athlete Invitations** Bruno folder uses `baseUrl`, `invitationCode`, `invitationOtp` and `invitationPassword`. Set these locally. Start and Verify capture the session ID and registration token automatically. Skip Resend unless another code is needed.
 
 ## Endpoints outside the API prefix
 

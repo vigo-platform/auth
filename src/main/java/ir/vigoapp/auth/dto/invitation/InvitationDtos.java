@@ -2,7 +2,7 @@ package ir.vigoapp.auth.dto.invitation;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
-import jakarta.validation.constraints.Email;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -12,8 +12,8 @@ import java.time.Instant;
 public final class InvitationDtos {
     private InvitationDtos() {}
 
-    public record StartRequest(@NotBlank @Email @Size(max = 254) String email,
-                               @NotBlank @Pattern(regexp = "[A-Za-z0-9]{5}") @JsonAlias("code") String invitationCode) {
+    @JsonIgnoreProperties("email")
+    public record StartRequest(@NotBlank @Pattern(regexp = "[A-Za-z0-9]{5}") @JsonAlias("code") String invitationCode) {
         @Override public String toString() { return "StartRequest[REDACTED]"; }
     }
 

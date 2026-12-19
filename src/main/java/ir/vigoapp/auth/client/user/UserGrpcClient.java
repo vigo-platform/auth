@@ -9,6 +9,7 @@ import ir.vigoapp.auth.client.user.model.CreateUserCommand;
 import ir.vigoapp.auth.client.user.model.UserAccount;
 import ir.vigoapp.auth.client.user.model.UserLoginInfo;
 import ir.vigoapp.auth.config.ApplicationProperties;
+import ir.vigoapp.auth.security.login.LoginIdentifier;
 import ir.vigoapp.contracts.user.v1.*;
 import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
@@ -85,19 +86,28 @@ public class UserGrpcClient {
                 CheckPhoneExistsRequest.newBuilder().setPhone(phone).build())).getExists();
     }
 
+    /** Resolve an invitation using its code alone; User owns the canonical recipient. */
+    public AthleteInvitation validateAthleteInvitation(String code) {
+        return validateAthleteInvitation(null, code);
+    }
+
     public AthleteInvitation validateAthleteInvitation(String email, String code) {
-        Assert.hasText(email, "email is required");
+        if (email != null) Assert.hasText(email, "email must not be blank");
         Assert.hasText(code, "invitation code is required");
         String operation = "ValidateAthleteInvitation";
-        var request = ValidateAthleteInvitationRequest.newBuilder().setEmail(email).setCode(code).build();
+        var builder = ValidateAthleteInvitationRequest.newBuilder().setCode(code);
+        if (email != null) builder.setEmail(email);
+        var request = builder.build();
         var response = call(operation, s -> s.validateAthleteInvitation(request));
         var expiry = response.getExpiresAt();
+        String recipient = response.getEmail();
         requireResponse(response.getInvitationId() > 0 && response.getAthleteId() > 0 && response.getGeneration() > 0
-                && email.equals(response.getEmail()) && response.hasExpiresAt()
+                && recipient.contains("@") && LoginIdentifier.matches(recipient, recipient)
+                && (email == null || email.equals(recipient)) && response.hasExpiresAt()
                 && expiry.getSeconds() > 0 && expiry.getSeconds() <= 253402300799L
                 && expiry.getNanos() >= 0 && expiry.getNanos() < 1_000_000_000, operation);
         return new AthleteInvitation(response.getInvitationId(), response.getAthleteId(), response.getGeneration(),
-                response.getEmail(), expiry.getSeconds() * 1000 + expiry.getNanos() / 1_000_000);
+                recipient, expiry.getSeconds() * 1000 + expiry.getNanos() / 1_000_000);
     }
 
     public InvitationCompletion.Result completeAthleteInvitation(AthleteInvitation invitation, InvitationCompletion proof) {

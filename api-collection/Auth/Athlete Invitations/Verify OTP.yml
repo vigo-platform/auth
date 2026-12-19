@@ -14,6 +14,9 @@ http:
       }
 
 runtime:
+  variables:
+    - name: invitationOtp
+      value: "205816"
   scripts:
     - type: after-response
       code: |-
@@ -26,3 +29,5 @@ settings:
   encodeUrl: true
   timeout: 0
   followRedirects: false
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
